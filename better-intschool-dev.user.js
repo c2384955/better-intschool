@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Better Intschool
-// @version      1.02.22
+// @version      1.02.23
 // @description  Visualization adaptor, grade  calculator, task manager for shc.intschool.cn · 显示优化 / 成绩计算 / 任务管理
 // @match        https://shc.intschool.cn/*
 // @icon         https://shc.intschool.cn/logo_icon.png
@@ -48,6 +48,13 @@
   ));
 
   // v8.30/utils.js
+  function isPhysicalEducationCourse(name, subject) {
+    let s = (String(name == null ? "" : name) + " " + String(subject == null ? "" : subject)).toLowerCase();
+    return /physical\s*education/.test(s) || /\bpe\b/.test(s) || s.indexOf("\u4F53\u80B2") >= 0;
+  }
+  function courseWeightSubject(course) {
+    return course ? String(course.weightProfile || course.subject || course.name || "") : "";
+  }
   function normalizeWeights(w, label) {
     if (!Array.isArray(w) || w.length !== 5 || w.some((x) => typeof x != "number" || !isFinite(x) || x < 0))
       return console.error("[\u6743\u91CD] " + label + " \u6743\u91CD\u6570\u7EC4\u975E\u6CD5\uFF0C\u56DE\u843D\u9ED8\u8BA4\u6743\u91CD", w), [...DEFAULT_WEIGHTS];
@@ -63,21 +70,23 @@
     }
     return problems.length && console.error("[\u6743\u91CD] \u81EA\u68C0\u53D1\u73B0\u95EE\u9898\uFF08\u5DF2\u5F52\u4E00\u5316\u5904\u7406\uFF0C\u4E0D\u5F71\u54CD\u8FD0\u884C\uFF09: " + problems.join("; ")), problems;
   }
-  function scoreToLetter(s) {
-    if (s === null || isNaN(s)) return null;
+  function scoreToLetter(s, passFail) {
+    if (s == null || isNaN(s)) return null;
+    if (passFail)
+      return Number(Number(s).toFixed(2)) >= PASS_FAIL_MIN_SCORE ? "P" : "F";
     for (let b of GRADE_BANDS) if (s >= b.min) return b.letter;
     return "F";
   }
-  function getUnweightedGPA(s) {
-    let l = scoreToLetter(s);
+  function getUnweightedGPA(s, passFail) {
+    let l = scoreToLetter(s, passFail);
     return l ? LETTER_TO_GPA.get(l) : null;
   }
   function getWeightBonus(n) {
     return n.includes("AP") ? 1 : n.includes("ECP") ? 0.5 : 0;
   }
-  function getGPAForScore(s, wb) {
-    if (s === null || isNaN(s)) return null;
-    let uw = getUnweightedGPA(s);
+  function getGPAForScore(s, wb, passFail) {
+    if (s == null || isNaN(s)) return null;
+    let uw = getUnweightedGPA(s, passFail);
     return uw !== null ? { uw, w: uw + wb } : null;
   }
   function formatScorePrecision(v) {
@@ -152,7 +161,7 @@
     for (let c of courses) {
       let s = getScore(c);
       if (s !== null && !isNaN(s)) {
-        let g = getGPAForScore(s, c.weightBonus);
+        let g = getGPAForScore(s, c.weightBonus, c.passFail);
         g && c.credit > 0 && (tu += g.uw * c.credit, tw += g.w * c.credit, tc += c.credit);
       }
     }
@@ -299,7 +308,7 @@
   function computeTaskImportance(course, ctx) {
     let out = /* @__PURE__ */ new Map();
     if (!course) return out;
-    let options = ctx || {}, now = options.now, yearValue = options.yearValue, weights = getCourseWeights(course.subject || course.name), tasks = Array.isArray(course.tasks) ? course.tasks : [], byTerm = { S1: [], S2: [] };
+    let options = ctx || {}, now = options.now, yearValue = options.yearValue, weights = getCourseWeights(courseWeightSubject(course)), tasks = Array.isArray(course.tasks) ? course.tasks : [], byTerm = { S1: [], S2: [] };
     for (let task of tasks) {
       if (!task || task.entityId === void 0 || task.entityId === null) continue;
       let term = getTermFromDate(task.endDate, task.termRaw);
@@ -371,7 +380,7 @@
     }
     return out;
   }
-  var locale, t, GRADE_BANDS, LETTER_TO_GPA, DEFAULT_WEIGHTS, SUBJECT_WEIGHT_RULES, ANTD_DOWN_PATH, ANTD_TABLE_PATH, iconPlus, iconSync, iconCheck, iconDelete, iconLoading, MARK_ICONS, MARK_ICON_PATH, MARK_COLOR_OFF, MARK_COLOR_ON, TYPE_PATTERNS, TYPE_NAMES, TYPE_COLORS, CATEGORY_COLORS, TYPE_SHORT_ZH, TYPE_SHORT_EN, SCHOOL_DIFF_TOLERANCE, SCHOOL_DIFF_EPS, SUBJECT_KEYWORDS, IMPORTANCE_DOMAIN, IMPORTANCE_RAMP, IMPORTANCE_EXCLUDED_COLOR, init_utils = __esm({
+  var locale, t, GRADE_BANDS, LETTER_TO_GPA, PASS_FAIL_MIN_SCORE, PE_WEIGHT_PROFILE, DEFAULT_WEIGHTS, SUBJECT_WEIGHT_RULES, ANTD_DOWN_PATH, ANTD_TABLE_PATH, iconPlus, iconSync, iconCheck, iconDelete, iconLoading, MARK_ICONS, MARK_ICON_PATH, MARK_COLOR_OFF, MARK_COLOR_ON, TYPE_PATTERNS, TYPE_NAMES, TYPE_COLORS, CATEGORY_COLORS, TYPE_SHORT_ZH, TYPE_SHORT_EN, SCHOOL_DIFF_TOLERANCE, SCHOOL_DIFF_EPS, SUBJECT_KEYWORDS, IMPORTANCE_DOMAIN, IMPORTANCE_RAMP, IMPORTANCE_EXCLUDED_COLOR, init_utils = __esm({
     "v8.30/utils.js"() {
       locale = (() => {
         try {
@@ -406,8 +415,13 @@
         ["D+", 1.3],
         ["D", 1],
         ["D-", 1],
-        ["F", 0]
-      ]), DEFAULT_WEIGHTS = [0.1, 0.15, 0.15, 0.4, 0.2], SUBJECT_WEIGHT_RULES = [
+        ["F", 0],
+        ["P", 4]
+      ]), PASS_FAIL_MIN_SCORE = 60, PE_WEIGHT_PROFILE = "Physical Education";
+      DEFAULT_WEIGHTS = [0.1, 0.15, 0.15, 0.4, 0.2], SUBJECT_WEIGHT_RULES = [
+        // 在读学年体育课走专用档：课堂与测试各占一半（与学校当前体育成绩的口径一致）。
+        // 只由“在读学年体育课”的 weightProfile 显式选中，不改健康/保健类学科的旧规则。
+        { keywords: ["physical education"], weights: [0, 0.5, 0, 0.5, 0] },
         { keywords: ["chinese", "humanities"], weights: [0.1, 0.15, 0.3, 0.2, 0.25] },
         { keywords: ["chinese", "language"], weights: [0.1, 0.2, 0.15, 0.4, 0.15] },
         { keywords: ["global", "humanities"], weights: [0, 0.5, 0, 0.3, 0.2] },
@@ -754,10 +768,10 @@
     return { entityId: o.e, taskStudentId: o.e, id: o.e, name: isVirtual ? virtualTaskName(o.e, o.y) : o.n, typeName: o.y, score: o.s, topScore: o.t, endDate: o.d, termRaw: o.r, originalScore: o.o, simulatedScore: o.m, isVirtual, excluded: o.x === !0 };
   }
   function _serCourse(c) {
-    return { n: c.name, ci: c.courseId, cr: c.credit, wb: c.weightBonus, su: c.subject || null, og: { s1p: c.originalGrades.s1p, s1e: c.originalGrades.s1e, s1f: c.originalGrades.s1f, s2p: c.originalGrades.s2p, s2e: c.originalGrades.s2e, s2f: c.originalGrades.s2f }, sg: c.simGrades ? { s1p: c.simGrades.s1p, s1e: c.simGrades.s1e, s1f: c.simGrades.s1f, s2p: c.simGrades.s2p, s2e: c.simGrades.s2e, s2f: c.simGrades.s2f } : null, ss: c.showStar ? { s1: c.showStar.s1, s2: c.showStar.s2 } : null, op: c.overrideP ? { s1: c.overrideP.s1, s2: c.overrideP.s2 } : null, ts: (c.tasks || []).map((t4) => _serTask(t4)) };
+    return { n: c.name, ci: c.courseId, cr: c.credit, wb: c.weightBonus, su: c.subject || null, wp: c.weightProfile || null, pf: c.passFail === !0, og: { s1p: c.originalGrades.s1p, s1e: c.originalGrades.s1e, s1f: c.originalGrades.s1f, s2p: c.originalGrades.s2p, s2e: c.originalGrades.s2e, s2f: c.originalGrades.s2f }, sg: c.simGrades ? { s1p: c.simGrades.s1p, s1e: c.simGrades.s1e, s1f: c.simGrades.s1f, s2p: c.simGrades.s2p, s2e: c.simGrades.s2e, s2f: c.simGrades.s2f } : null, ss: c.showStar ? { s1: c.showStar.s1, s2: c.showStar.s2 } : null, op: c.overrideP ? { s1: c.overrideP.s1, s2: c.overrideP.s2 } : null, ts: (c.tasks || []).map((t4) => _serTask(t4)) };
   }
   function _deserCourse(o) {
-    let c = { name: o.n, courseId: o.ci, credit: o.cr, weightBonus: o.wb, subject: o.su || null, originalGrades: o.og, simGrades: o.sg || { s1p: o.og.s1p, s1e: o.og.s1e, s1f: o.og.s1f, s2p: o.og.s2p, s2e: o.og.s2e, s2f: o.og.s2f }, showStar: o.ss || { s1: !1, s2: !1 }, overrideP: o.op || { s1: null, s2: null }, tasks: (o.ts || []).map((t4) => _deserTask(t4)) };
+    let c = { name: o.n, courseId: o.ci, credit: o.cr, weightBonus: o.wb, subject: o.su || null, weightProfile: o.wp || null, passFail: o.pf === !0, originalGrades: o.og, simGrades: o.sg || { s1p: o.og.s1p, s1e: o.og.s1e, s1f: o.og.s1f, s2p: o.og.s2p, s2e: o.og.s2e, s2f: o.og.s2f }, showStar: o.ss || { s1: !1, s2: !1 }, overrideP: o.op || { s1: null, s2: null }, tasks: (o.ts || []).map((t4) => _deserTask(t4)) };
     return c.simGrades.s1p === void 0 && (c.simGrades.s1p = c.originalGrades.s1p), c.simGrades.s2p === void 0 && (c.simGrades.s2p = c.originalGrades.s2p), c;
   }
   function _serUserCourse(c) {
@@ -828,7 +842,7 @@
       try {
         let cacheObj = {};
         for (let [k, v] of S.yearDataCache) {
-          let ser = { sectionName: v.sectionName, annualGPA: v.annualGPA, cumulativeGPA: v.cumulativeGPA, dataTs: v.dataTs || 0 };
+          let ser = { sectionName: v.sectionName, annualGPA: v.annualGPA, cumulativeGPA: v.cumulativeGPA, dataTs: v.dataTs || 0, schema: CACHE_SCHEMA };
           if (v.src && (ser.src = v.src), v.originalCourses && (ser.oc = v.originalCourses.map((c) => _serCourse(c))), _isSchoolYear(k)) {
             let sims = _simsForSave(k, v);
             sims && sims.length && (ser.sc = sims.map((c) => _serCourse(c)));
@@ -860,7 +874,7 @@
     let v = S.yearDataCache.get(String(yearKey));
     if (!v) return !1;
     let ts = v.dataTs || 0;
-    return ts ? Date.now() - ts < CACHE_TTL : !1;
+    return !ts || v.schema !== CACHE_SCHEMA ? !1 : Date.now() - ts < CACHE_TTL;
   }
   function loadFromLocalStorage() {
     try {
@@ -869,7 +883,7 @@
         let cacheObj = JSON.parse(cacheStr);
         delete cacheObj._ts;
         for (let [k, v] of Object.entries(cacheObj)) {
-          let restored = { sectionName: v.sectionName, annualGPA: v.annualGPA, cumulativeGPA: v.cumulativeGPA, dataTs: v.dataTs || 0 };
+          let restored = { sectionName: v.sectionName, annualGPA: v.annualGPA, cumulativeGPA: v.cumulativeGPA, dataTs: v.dataTs || 0, schema: v.schema };
           v.src && (restored.src = v.src), v.oc && (restored.originalCourses = v.oc.map((o) => _deserCourse(o))), v.sc && (restored.simCourses = v.sc.map((o) => _deserCourse(o))), v.vt !== void 0 && (restored.virtualTaskIdCounter = v.vt), S.yearDataCache.set(k, restored);
         }
       }
@@ -905,10 +919,10 @@
   function ensureStorageLoaded() {
     S._storageLoaded || (S._storageLoaded = !0, loadFromLocalStorage());
   }
-  var BASE_URL, BUTTON_ID, DEADLINE_CACHE_TTL, CACHE_TTL, COLUMN_KEY_MAPPING, STORAGE_KEY_TASK_TOGGLES, STORAGE_KEY_TASK_MARKS, STORAGE_KEY_TASK_IGNORE, STORAGE_KEY_CACHE, STORAGE_KEY_USER, STORAGE_KEY_OVERRIDES, STORAGE_KEY_VTID, STORAGE_KEY_CALIB, STORAGE_KEY_LAST_YEAR, STORAGE_KEY_LAST_FILTER, STORAGE_KEY_COLS, STORAGE_KEY_IMPORTANCE, STORAGE_KEY_TARGET_UW, STORAGE_KEY_TARGET_W, STORAGE_KEY_TARGET_MODE, STORAGE_KEY_SITE_SCHEDULE, S, _saveDisabled, init_state = __esm({
+  var BASE_URL, BUTTON_ID, DEADLINE_CACHE_TTL, CACHE_TTL, CACHE_SCHEMA, COLUMN_KEY_MAPPING, STORAGE_KEY_TASK_TOGGLES, STORAGE_KEY_TASK_MARKS, STORAGE_KEY_TASK_IGNORE, STORAGE_KEY_CACHE, STORAGE_KEY_USER, STORAGE_KEY_OVERRIDES, STORAGE_KEY_VTID, STORAGE_KEY_CALIB, STORAGE_KEY_LAST_YEAR, STORAGE_KEY_LAST_FILTER, STORAGE_KEY_COLS, STORAGE_KEY_IMPORTANCE, STORAGE_KEY_TARGET_UW, STORAGE_KEY_TARGET_W, STORAGE_KEY_TARGET_MODE, STORAGE_KEY_SITE_SCHEDULE, S, _saveDisabled, init_state = __esm({
     "v8.30/state.js"() {
       init_utils();
-      BASE_URL = "https://shc.intschool.cn/api", BUTTON_ID = "intschool-custom-grade-btn", DEADLINE_CACHE_TTL = 300 * 1e3, CACHE_TTL = 3600 * 1e3, COLUMN_KEY_MAPPING = {
+      BASE_URL = "https://shc.intschool.cn/api", BUTTON_ID = "intschool-custom-grade-btn", DEADLINE_CACHE_TTL = 300 * 1e3, CACHE_TTL = 3600 * 1e3, CACHE_SCHEMA = 2, COLUMN_KEY_MAPPING = {
         "2025-2026": { s1p: "189", s1e: "191", s1f: null, s2p: "226", s2e: null, s2f: null }
       }, STORAGE_KEY_TASK_TOGGLES = "ints_task_toggles", STORAGE_KEY_TASK_MARKS = "ints_task_marks", STORAGE_KEY_TASK_IGNORE = "ints_ddl_ignore", STORAGE_KEY_CACHE = "ints_gs_cache", STORAGE_KEY_USER = "ints_gs_user", STORAGE_KEY_OVERRIDES = "ints_gs_overrides", STORAGE_KEY_VTID = "ints_gs_vtid", STORAGE_KEY_CALIB = "ints_calib_excluded", STORAGE_KEY_LAST_YEAR = "ints_gs_lastYear", STORAGE_KEY_LAST_FILTER = "ints_gs_lastFilter", STORAGE_KEY_COLS = "ints_gs_colsExpanded", STORAGE_KEY_IMPORTANCE = "ints_gs_importance", STORAGE_KEY_TARGET_UW = "ints_gs_targetUW", STORAGE_KEY_TARGET_W = "ints_gs_targetW", STORAGE_KEY_TARGET_MODE = "ints_gs_targetMode", STORAGE_KEY_SITE_SCHEDULE = "schedule", S = {
         currentYearKey: null,
@@ -1574,7 +1588,7 @@
       taskList.forEach(function(t4) {
         let tn = String(t4 && t4.typeName || "\u5176\u4ED6");
         typeCount[tn] = (typeCount[tn] || 0) + 1;
-      }), out.push("    #" + i + " " + _json(c.name) + "    courseId=" + _json(c.courseId) + " subject=" + _json(c.subject) + " credit=" + _json(c.credit) + " weightBonus=" + _json(c.weightBonus)), out.push("        showStar: s1=" + _yes(!!(c.showStar && c.showStar.s1)) + " s2=" + _yes(!!(c.showStar && c.showStar.s2)) + "    \u6743\u91CD\u89C4\u5219: " + _ruleText(subject || c.name || "")), out.push("        originalGrades: " + _gradesText(c.originalGrades)), out.push("        \u4EFB\u52A1: " + taskList.length + " \u6761 " + _json(typeCount, 500) + "    \u6392\u9664=" + taskList.filter(function(t4) {
+      }), out.push("    #" + i + " " + _json(c.name) + "    courseId=" + _json(c.courseId) + " subject=" + _json(c.subject) + " credit=" + _json(c.credit) + " weightBonus=" + _json(c.weightBonus) + " passFail=" + _yes(c.passFail === !0) + " weightProfile=" + _json(c.weightProfile || null)), out.push("        showStar: s1=" + _yes(!!(c.showStar && c.showStar.s1)) + " s2=" + _yes(!!(c.showStar && c.showStar.s2)) + "    \u6743\u91CD\u89C4\u5219: " + _ruleText(courseWeightSubject(c))), out.push("        originalGrades: " + _gradesText(c.originalGrades)), out.push("        \u4EFB\u52A1: " + taskList.length + " \u6761 " + _json(typeCount, 500) + "    \u6392\u9664=" + taskList.filter(function(t4) {
         return t4 && t4.excluded;
       }).length + "    \u865A\u62DF=" + taskList.filter(function(t4) {
         return t4 && t4.isVirtual;
@@ -1585,7 +1599,7 @@
         return;
       }
       let taskList = _arr(c.tasks);
-      out.push("    #" + i + " " + _json(c.name) + "    courseId=" + _json(c.courseId) + " subject=" + _json(c.subject) + " credit=" + _json(c.credit) + " weightBonus=" + _json(c.weightBonus)), out.push("        showStar: s1=" + _yes(!!(c.showStar && c.showStar.s1)) + " s2=" + _yes(!!(c.showStar && c.showStar.s2)) + "    \u6743\u91CD\u89C4\u5219: " + _ruleText(c.subject || c.name || "") + "    overrideP: s1=" + _json(c.overrideP && c.overrideP.s1) + " s2=" + _json(c.overrideP && c.overrideP.s2)), out.push("        simGrades: " + _gradesText(c.simGrades)), out.push("        originalGrades: " + _gradesText(c.originalGrades)), out.push("        \u4EFB\u52A1: " + taskList.length + " \u6761"), taskList.forEach(function(t4, ti) {
+      out.push("    #" + i + " " + _json(c.name) + "    courseId=" + _json(c.courseId) + " subject=" + _json(c.subject) + " credit=" + _json(c.credit) + " weightBonus=" + _json(c.weightBonus) + " passFail=" + _yes(c.passFail === !0) + " weightProfile=" + _json(c.weightProfile || null)), out.push("        showStar: s1=" + _yes(!!(c.showStar && c.showStar.s1)) + " s2=" + _yes(!!(c.showStar && c.showStar.s2)) + "    \u6743\u91CD\u89C4\u5219: " + _ruleText(courseWeightSubject(c)) + "    overrideP: s1=" + _json(c.overrideP && c.overrideP.s1) + " s2=" + _json(c.overrideP && c.overrideP.s2)), out.push("        simGrades: " + _gradesText(c.simGrades)), out.push("        originalGrades: " + _gradesText(c.originalGrades)), out.push("        \u4EFB\u52A1: " + taskList.length + " \u6761"), taskList.forEach(function(t4, ti) {
         out.push(_taskLine(t4, ti));
       });
     }), out;
@@ -1600,14 +1614,14 @@
       return out.push("  \u6309\u5B66\u79D1\u805A\u5408: \uFF08\u8BFE\u7A0B\u6570\u636E\u8FD8\u6CA1\u52A0\u8F7D\uFF09"), out;
     let bySubject = /* @__PURE__ */ new Map();
     return courses.forEach(function(c) {
-      let subject = c && c.subject ? String(c.subject) : "(\u65E0\u5B66\u79D1\u540D\uFF0C\u6309\u8BFE\u7A0B\u540D\u5339\u914D)", raw = String(c && c.subject || c && c.name || ""), entry = bySubject.get(subject);
+      let subject = (c && c.subject ? String(c.subject) : "(\u65E0\u5B66\u79D1\u540D\uFF0C\u6309\u8BFE\u7A0B\u540D\u5339\u914D)") + (c && c.weightProfile ? " <" + c.weightProfile + ">" : ""), raw = courseWeightSubject(c), entry = bySubject.get(subject);
       entry || (entry = { subject, rule: _ruleText(raw), count: 0, starred: 0 }, bySubject.set(subject, entry)), entry.count++, c && c.showStar && (c.showStar.s1 || c.showStar.s2) && entry.starred++;
     }), out.push("  \u6309\u5B66\u79D1\u805A\u5408\uFF08\u5B66\u79D1 \u2192 \u547D\u4E2D\u89C4\u5219 [\u6743\u91CD]  \u8BFE\u7A0B\u6570  \u6743\u91CD\u5F02\u5E38\u6570\uFF09:"), Array.from(bySubject.values()).sort(function(a, b) {
       return a.subject.localeCompare(b.subject);
     }).forEach(function(e) {
       out.push("    " + e.subject + " \u2192 " + e.rule + "    \u8BFE\u7A0B " + e.count + (e.starred ? "    \u6743\u91CD\u5F02\u5E38 " + e.starred : ""));
     }), out.push("  \u6309\u8BFE\u7A0B\u805A\u5408\uFF08\u8BFE\u7A0B\u540D \u2192 \u5B66\u79D1 \u2192 \u547D\u4E2D\u89C4\u5219\uFF09:"), courses.forEach(function(c, i) {
-      out.push("    #" + i + " " + _json(c && c.name) + "  [" + _json(c && c.subject || "") + "] \u2192 " + _ruleText(String(c && c.subject || c && c.name || "")));
+      out.push("    #" + i + " " + _json(c && c.name) + "  [" + _json(c && c.subject || "") + "] \u2192 " + _ruleText(courseWeightSubject(c)));
     }), out;
   }
   function _reconcileSection(apiSnap) {
@@ -1898,7 +1912,7 @@
       if (!courses.length) return ["  \uFF08\u8BFE\u7A0B\u6570\u636E\u8FD8\u6CA1\u52A0\u8F7D\uFF09"];
       let bySubject = /* @__PURE__ */ new Map();
       for (let c of courses) {
-        let raw = String(c.subject || c.name || ""), subject = c.subject || "(\u65E0\u5B66\u79D1\u540D\uFF0C\u6309\u8BFE\u7A0B\u540D\u5339\u914D)", rule = null;
+        let raw = courseWeightSubject(c), subject = (c.subject || "(\u65E0\u5B66\u79D1\u540D\uFF0C\u6309\u8BFE\u7A0B\u540D\u5339\u914D)") + (c.weightProfile ? " <" + c.weightProfile + ">" : ""), rule = null;
         try {
           rule = getSubjectWeightRule(raw);
         } catch (e) {
@@ -2867,6 +2881,17 @@
     }
     return null;
   }
+  function _publishedLevels(item) {
+    let out = [], cs = item && item.customColumnScores, push = (entry) => {
+      !entry || typeof entry != "object" || (entry.level !== void 0 && entry.level !== null && out.push(String(entry.level).trim().toUpperCase()), entry.calculatedLevel !== void 0 && entry.calculatedLevel !== null && out.push(String(entry.calculatedLevel).trim().toUpperCase()));
+    };
+    return Array.isArray(cs) ? cs.forEach(push) : cs && typeof cs == "object" && Object.keys(cs).forEach((k) => push(cs[k])), out;
+  }
+  function usesPassFailGrading(item, past) {
+    if (!item) return !1;
+    let levels = _publishedLevels(item), pe = isPhysicalEducationCourse(item.courseName, item.subject);
+    return levels.indexOf("P") >= 0 || pe && !past;
+  }
   async function getGradeBookData(yearKey) {
     let url = `${BASE_URL}/task-grade/grade-book/?schoolYearId=${yearKey}`;
     return await apiRequest(url);
@@ -2893,7 +2918,7 @@
     for (let item of items) {
       let nameKey = _reportNameKey(item.courseName), repCreditHit = _reportPick(item, nameKey, null, void 0, rep, rep ? rep.credit : null, rep ? rep.creditById : null), repCredit = repCreditHit === null ? void 0 : repCreditHit, credit = repCredit !== void 0 ? repCredit : S.creditMap.get(item.courseId);
       credit === void 0 && (credit = creditMapEmpty ? 1 : 0);
-      let repCourse = _reportPick(item, nameKey, _courseBaseKey(item.courseName), credit, rep, rep ? rep.grades : null, rep ? rep.gradesById : null), rawGrades = { s1p: null, s1e: null, s1f: null, s2p: null, s2e: null, s2f: null }, mappedS1P = getScoreFromCustomColumns(item, colMap, "s1p"), mappedS1E = getScoreFromCustomColumns(item, colMap, "s1e"), mappedS1F = getScoreFromCustomColumns(item, colMap, "s1f"), mappedS2P = getScoreFromCustomColumns(item, colMap, "s2p"), mappedS2E = getScoreFromCustomColumns(item, colMap, "s2e"), mappedS2F = getScoreFromCustomColumns(item, colMap, "s2f");
+      let repCourse = _reportPick(item, nameKey, _courseBaseKey(item.courseName), credit, rep, rep ? rep.grades : null, rep ? rep.gradesById : null), peCourse = isPhysicalEducationCourse(item.courseName, item.subject), passFail = usesPassFailGrading(item, past), weightProfile = !past && peCourse ? PE_WEIGHT_PROFILE : null, weightSubject = weightProfile || item.subject || item.courseName, rawGrades = { s1p: null, s1e: null, s1f: null, s2p: null, s2e: null, s2f: null }, mappedS1P = getScoreFromCustomColumns(item, colMap, "s1p"), mappedS1E = getScoreFromCustomColumns(item, colMap, "s1e"), mappedS1F = getScoreFromCustomColumns(item, colMap, "s1f"), mappedS2P = getScoreFromCustomColumns(item, colMap, "s2p"), mappedS2E = getScoreFromCustomColumns(item, colMap, "s2e"), mappedS2F = getScoreFromCustomColumns(item, colMap, "s2f");
       rawGrades.s1p = mappedS1P !== null ? mappedS1P : item.s1p !== void 0 && item.s1p !== null ? Number(item.s1p) : null, rawGrades.s1e = mappedS1E !== null ? mappedS1E : item.s1e !== void 0 && item.s1e !== null ? Number(item.s1e) : null, rawGrades.s1f = mappedS1F !== null ? mappedS1F : item.s1f !== void 0 && item.s1f !== null ? Number(item.s1f) : null, rawGrades.s2p = mappedS2P !== null ? mappedS2P : item.s2p !== void 0 && item.s2p !== null ? Number(item.s2p) : null, rawGrades.s2e = mappedS2E !== null ? mappedS2E : item.s2e !== void 0 && item.s2e !== null ? Number(item.s2e) : null, rawGrades.s2f = mappedS2F !== null ? mappedS2F : item.s2f !== void 0 && item.s2f !== null ? Number(item.s2f) : null;
       let published = rawGrades.s1p !== null || rawGrades.s1e !== null || rawGrades.s1f !== null || rawGrades.s2p !== null || rawGrades.s2e !== null || rawGrades.s2f !== null;
       if (past && repCourse && ["s1p", "s1e", "s1f", "s2p", "s2e", "s2f"].forEach((f) => {
@@ -2912,8 +2937,8 @@
       }), tasks.sort((a, b) => (a.endDate || 0) - (b.endDate || 0));
       for (let t4 of tasks)
         calibrationExcluded(yearKey, t4.entityId) && (t4.excluded = !0);
-      let origS1P = calculateTermAverageByCategory(tasks, item.subject || item.courseName, "S1"), origS2P = calculateTermAverageByCategory(tasks, item.subject || item.courseName, "S2"), showStar = { s1: !1, s2: !1 };
-      past ? (rawGrades.s1p === null && origS1P !== null && (rawGrades.s1p = origS1P), rawGrades.s2p === null && origS2P !== null && (rawGrades.s2p = origS2P)) : (origS1P !== null && rawGrades.s1p !== null && differsFromSchool(origS1P, rawGrades.s1p) ? showStar.s1 = !0 : origS1P !== null && (rawGrades.s1p = origS1P), origS2P !== null && rawGrades.s2p !== null && differsFromSchool(origS2P, rawGrades.s2p) ? showStar.s2 = !0 : origS2P !== null && (rawGrades.s2p = origS2P)), rawGrades.s1f === null && (rawGrades.s1f = calcF(rawGrades.s1p, rawGrades.s1e)), rawGrades.s2f === null && (rawGrades.s2f = calcF(rawGrades.s2p, rawGrades.s2e)), allCourses.push({ name: item.courseName, courseId: item.courseId, credit, subject: item.subject || null, originalGrades: rawGrades, tasks, weightBonus: getWeightBonus(item.courseName), showStar }), past && (credit > 0 || published || repCourse) && pastKeep.push(allCourses[allCourses.length - 1]);
+      let origS1P = calculateTermAverageByCategory(tasks, weightSubject, "S1"), origS2P = calculateTermAverageByCategory(tasks, weightSubject, "S2"), showStar = { s1: !1, s2: !1 };
+      past ? (rawGrades.s1p === null && origS1P !== null && (rawGrades.s1p = origS1P), rawGrades.s2p === null && origS2P !== null && (rawGrades.s2p = origS2P)) : (origS1P !== null && rawGrades.s1p !== null && differsFromSchool(origS1P, rawGrades.s1p) ? showStar.s1 = !0 : origS1P !== null && (rawGrades.s1p = origS1P), origS2P !== null && rawGrades.s2p !== null && differsFromSchool(origS2P, rawGrades.s2p) ? showStar.s2 = !0 : origS2P !== null && (rawGrades.s2p = origS2P)), rawGrades.s1f === null && (rawGrades.s1f = calcF(rawGrades.s1p, rawGrades.s1e)), rawGrades.s2f === null && (rawGrades.s2f = calcF(rawGrades.s2p, rawGrades.s2e)), allCourses.push({ name: item.courseName, courseId: item.courseId, credit, subject: item.subject || null, weightProfile, passFail, originalGrades: rawGrades, tasks, weightBonus: getWeightBonus(item.courseName), showStar }), past && (credit > 0 || published || repCourse) && pastKeep.push(allCourses[allCourses.length - 1]);
     }
     let zeroCreditCourses = allCourses.filter((c) => c.credit <= 0), validCourses = allCourses.filter((c) => c.credit > 0);
     zeroCreditCourses.length && log(`[\u5F53\u524D\u5B66\u5E74] \u96F6\u5B66\u5206\u8BFE\u7A0B ${zeroCreditCourses.length} \u95E8\uFF08\u9000\u73ED/\u975E\u5B66\u5206\uFF0C\u7528\u4E8E\u8865\u5168\u5339\u914D\uFF09\uFF0C\u6B63\u5B66\u5206 ${validCourses.length} \u95E8`);
@@ -2949,7 +2974,7 @@
           course.tasks = course.tasks.filter((t4) => getTermFromDate(t4.endDate, t4.termRaw) !== "S1");
           let bestMatch = zeroCreditCourses[bestIdx];
           mergeTasksForTerm(course, bestMatch, "S1");
-          let newS1P = calculateTermAverageByCategory(course.tasks, course.subject || course.name, "S1");
+          let newS1P = calculateTermAverageByCategory(course.tasks, course.weightProfile || course.subject || course.name, "S1");
           newS1P !== null && (course.originalGrades.s1p = newS1P), bestMatch.originalGrades.s1e !== null && (course.originalGrades.s1e = bestMatch.originalGrades.s1e), course.originalGrades.s1f = calcF(course.originalGrades.s1p, course.originalGrades.s1e);
         }
       }
@@ -2959,7 +2984,7 @@
           course.tasks = course.tasks.filter((t4) => getTermFromDate(t4.endDate, t4.termRaw) !== "S2");
           let bestMatch = zeroCreditCourses[bestIdx];
           mergeTasksForTerm(course, bestMatch, "S2");
-          let newS2P = calculateTermAverageByCategory(course.tasks, course.subject || course.name, "S2");
+          let newS2P = calculateTermAverageByCategory(course.tasks, course.weightProfile || course.subject || course.name, "S2");
           newS2P !== null && (course.originalGrades.s2p = newS2P), bestMatch.originalGrades.s2e !== null && (course.originalGrades.s2e = bestMatch.originalGrades.s2e), course.originalGrades.s2f = calcF(course.originalGrades.s2p, course.originalGrades.s2e);
         }
       }
@@ -3062,10 +3087,12 @@
         t4.simulatedScore !== void 0 && t4.simulatedScore !== null ? scoreVal = t4.simulatedScore : scoreVal = t4.topScore || 0, t4.topScore != null && t4.topScore > 0 && (catData[idx].score += scoreVal, catData[idx].max += t4.topScore);
       }
     }
-    return calcPFromCategoryData(catData, course.subject || course.name);
+    return calcPFromCategoryData(catData, courseWeightSubject(course));
   }
-  function getMinScoreForGPA(targetGPA) {
+  function getMinScoreForGPA(targetGPA, passFail) {
     if (targetGPA == null) return null;
+    if (passFail)
+      return targetGPA <= 0 ? 0 : targetGPA <= 4 ? PASS_FAIL_MIN_SCORE : null;
     let sortedBands = [...GRADE_BANDS].sort((a, b) => a.min - b.min);
     for (let band of sortedBands) {
       let gpa = LETTER_TO_GPA.get(band.letter);
@@ -3089,9 +3116,9 @@
     return _targetGapCache.set(cacheKey, result), result;
   }
   function _computeTargetGapRaw(course, term) {
-    let isS1 = term === "S1" || term === "s1", currentP = isS1 ? course.simGrades.s1p : course.simGrades.s2p, examScore = isS1 ? course.simGrades.s1e : course.simGrades.s2e, wb = course.weightBonus;
+    let isS1 = term === "S1" || term === "s1", currentP = isS1 ? course.simGrades.s1p : course.simGrades.s2p, examScore = isS1 ? course.simGrades.s1e : course.simGrades.s2e, wb = course.weightBonus, passFail = course.passFail === !0;
     if (currentP === null) return _emptyGap();
-    let currentF = calcF(currentP, examScore), currentUW = getUnweightedGPA(currentF), currentW = currentUW !== null ? currentUW + wb : null;
+    let currentF = calcF(currentP, examScore), currentUW = getUnweightedGPA(currentF, passFail), currentW = currentUW !== null ? currentUW + wb : null;
     if (examScore !== null)
       return {
         locked: !0,
@@ -3106,11 +3133,11 @@
         uwNeededP: null,
         wNeededP: null
       };
-    let atMax = currentP >= 93;
+    let atMax = passFail ? currentP >= PASS_FAIL_MIN_SCORE : currentP >= 93;
     function getMinScoreForTarget(targetGPA, isWeighted) {
       if (targetGPA === null) return null;
       let targetUW = isWeighted ? targetGPA - wb : targetGPA;
-      return getMinScoreForGPA(Math.max(targetUW, 0));
+      return getMinScoreForGPA(Math.max(targetUW, 0), passFail);
     }
     if (S.targetGPAMode === "exam") {
       let uwMin2 = S.targetUWGPA !== null ? getMinScoreForTarget(S.targetUWGPA, !1) : null, wMin2 = S.targetWGPA !== null ? getMinScoreForTarget(S.targetWGPA, !0) : null, baseF = currentP * 0.8, uwNeeded2 = _neededExamScore(uwMin2, baseF), wNeeded2 = _neededExamScore(wMin2, baseF);
@@ -3175,13 +3202,13 @@
     if (S.targetUWGPA !== null) {
       let uwGap = Math.max(0, 2 * S.targetUWGPA - basis.uw) - curFocusGPA.uw;
       targetCourseUW = Math.min(gap.currentUW + uwGap, 4);
-      let minF = getMinScoreForGPA(targetCourseUW);
+      let minF = getMinScoreForGPA(targetCourseUW, course.passFail);
       neededUW = _neededExamScore(minF, baseF), impossibleUW = _examImpossible(minF, baseF);
     }
     if (S.targetWGPA !== null) {
       let wGap = Math.max(0, 2 * S.targetWGPA - basis.w) - curFocusGPA.w;
       targetCourseW = Math.min(gap.currentW + wGap, 4 + wb);
-      let minF = getMinScoreForGPA(targetCourseW - wb);
+      let minF = getMinScoreForGPA(targetCourseW - wb, course.passFail);
       neededW = _neededExamScore(minF, baseF), impossibleW = _examImpossible(minF, baseF);
     }
     return __spreadProps(__spreadValues({}, gap), {
@@ -3259,7 +3286,7 @@
     let isS1 = term === "S1" || term === "s1", currentP = isS1 ? course.simGrades.s1p : course.simGrades.s2p, examScore = isS1 ? course.simGrades.s1e : course.simGrades.s2e, wb = course.weightBonus;
     if (currentP === null) return null;
     let maxF;
-    return examScore !== null ? maxF = calcF(currentP, examScore) : S.targetGPAMode === "exam" ? maxF = calcF(currentP, 100) : maxF = 100, getGPAForScore(maxF, wb);
+    return examScore !== null ? maxF = calcF(currentP, examScore) : S.targetGPAMode === "exam" ? maxF = calcF(currentP, 100) : maxF = 100, getGPAForScore(maxF, wb, course.passFail);
   }
   function computeOverallMaxGPA() {
     let s1UW = 0, s1W = 0, s1Cr = 0, s2UW = 0, s2W = 0, s2Cr = 0;
@@ -3301,7 +3328,7 @@
       if (course.credit <= 0) continue;
       let isS1 = term === "S1" || term === "s1", p = isS1 ? course.simGrades.s1p : course.simGrades.s2p;
       if (p === null) continue;
-      let e = isS1 ? course.simGrades.s1e : course.simGrades.s2e, f = calcF(p, e), g = getGPAForScore(f, course.weightBonus);
+      let e = isS1 ? course.simGrades.s1e : course.simGrades.s2e, f = calcF(p, e), g = getGPAForScore(f, course.weightBonus, course.passFail);
       g && (uw += g.uw * course.credit, w += g.w * course.credit, cr += course.credit);
     }
     return cr === 0 ? null : { uw: uw / cr, w: w / cr };
@@ -3322,7 +3349,7 @@
     let html = '<table style="width:100%;border-collapse:collapse;font-size:11px;">';
     for (let r of info.rows) {
       let wb = r.course.weightBonus || 0, cellHtml = '<span style="font-weight:500;">' + escapeHtml(r.course.name) + '</span> <span style="color:#888;">' + r.term + "</span>", parts = [];
-      S.targetUWGPA !== null && parts.push(_examPartHTML("UW", r.targetUW, r.neededUW, r.impossibleUW, r.overCeilingUW, 4)), S.targetWGPA !== null && parts.push(_examPartHTML("W", r.targetW, r.neededW, r.impossibleW, r.overCeilingW, 4 + wb)), parts.length && (cellHtml += " \u2014 " + parts.join(" | "), r.gap.atMax && (cellHtml += ' <span style="color:#888;">(P\u226593)</span>')), html += '<tr><td style="padding:4px 6px;border:1px solid #eee;">' + cellHtml + "</td></tr>";
+      S.targetUWGPA !== null && parts.push(_examPartHTML("UW", r.targetUW, r.neededUW, r.impossibleUW, r.overCeilingUW, 4)), S.targetWGPA !== null && parts.push(_examPartHTML("W", r.targetW, r.neededW, r.impossibleW, r.overCeilingW, 4 + wb)), parts.length && (cellHtml += " \u2014 " + parts.join(" | "), r.gap.atMax && (cellHtml += ' <span style="color:#888;">(P\u2265' + (r.course.passFail ? PASS_FAIL_MIN_SCORE : 93) + ")</span>")), html += '<tr><td style="padding:4px 6px;border:1px solid #eee;">' + cellHtml + "</td></tr>";
     }
     return html += "</table>", html;
   }
@@ -3796,7 +3823,7 @@
     if (!course || !(course.credit > 0)) return null;
     let orig = course.originalGrades || {}, live = (sim ? course.simGrades : course.originalGrades) || {}, value;
     if (orig.eoy !== null && orig.eoy !== void 0 ? value = orig.eoy : live.s2f !== null && live.s2f !== void 0 ? value = live.s2f : value = live.s1f, value == null || isNaN(value)) return null;
-    let letter = scoreToLetter(value);
+    let letter = scoreToLetter(value, course.passFail);
     if (!letter) return null;
     let base = LETTER_TO_GPA.get(letter);
     return base == null ? null : { points: (base + (course.weightBonus || 0)) * course.credit, credit: course.credit };
@@ -4260,18 +4287,18 @@
     function computePStar(term) {
       let catData = [];
       for (let i = 0; i < 5; i++) catData.push({ score: st.termData[term].simScores[i], max: st.termData[term].maxScores[i] });
-      return calcPFromCategoryData(catData, st.course.subject || st.course.name);
+      return calcPFromCategoryData(catData, courseWeightSubject(st.course));
     }
     function render() {
       if (!syncState()) {
         handle.setBody('<div class="iw-err">' + escapeHtml(t("\u8BE5\u8BFE\u7A0B\u5DF2\u4E0D\u5728\u5F53\u524D\u5B66\u5E74\uFF0C\u7A97\u53E3\u4E0D\u518D\u53EF\u7528\u3002", "This course is no longer in the current year.")) + "</div>");
         return;
       }
-      let course = st.course, termData = st.termData, weights = getCourseWeights(course.subject || course.name), showStar = course.showStar || { s1: !1, s2: !1 }, termsToShow = filter === "all" ? ["S1", "S2"] : filter === "s1" ? ["S1"] : ["S2"], html = "";
+      let course = st.course, termData = st.termData, weights = getCourseWeights(courseWeightSubject(course)), showStar = course.showStar || { s1: !1, s2: !1 }, termsToShow = filter === "all" ? ["S1", "S2"] : filter === "s1" ? ["S1"] : ["S2"], html = "";
       for (let term of termsToShow) {
         let tData = termData[term];
         if (!(tData.maxScores.some((s) => s > 0) || tData.origP !== null)) continue;
-        let pStar = computePStar(term), origP = tData.origP, pDiff = pStar !== null && origP !== null ? pStar - origP : null, pGPA = getGPAForScore(pStar, course.weightBonus), origPGPA = getGPAForScore(origP, course.weightBonus), isOverridden = tData.overridden, isStarred = term === "S1" && showStar.s1 || term === "S2" && showStar.s2, canEdit = !isOverridden && !isStarred;
+        let pStar = computePStar(term), origP = tData.origP, pDiff = pStar !== null && origP !== null ? pStar - origP : null, pGPA = getGPAForScore(pStar, course.weightBonus, course.passFail), origPGPA = getGPAForScore(origP, course.weightBonus, course.passFail), isOverridden = tData.overridden, isStarred = term === "S1" && showStar.s1 || term === "S2" && showStar.s2, canEdit = !isOverridden && !isStarred;
         html += '<div class="iw-card"><div class="iw-card-head">' + term + " " + t("\u5B66\u671F", "Semester") + (isStarred ? ' <span style="color:#d4380d;">\u26A0\uFE0F ' + t("\u6743\u91CD\u5F02\u5E38\uFF0C\u660E\u7EC6\u6A21\u62DF\u5DF2\u505C\u7528", "Weight mismatch: detail simulation disabled") + "</span>" : "") + '</div><table class="iw-table"><thead><tr><th>' + t("\u4EFB\u52A1\u7C7B\u578B", "Task Type") + "</th><th>" + t("\u7D2F\u8BA1/\u603B\u5206 (\u767E\u5206\u6BD4)", "Total/Max (Percent)") + "</th></tr></thead><tbody>";
         for (let i = 0; i < TYPE_NAMES.length; i++) {
           if (weights[i] <= 0) continue;
@@ -4377,7 +4404,7 @@
       endDate: t4.endDate,
       termRaw: t4.termRaw
     }));
-    return calculateTermAverageByCategory(tasksForCalc, course.subject || course.name, term);
+    return calculateTermAverageByCategory(tasksForCalc, courseWeightSubject(course), term);
   }
   function initSimCourses() {
     S.virtualTaskIdCounter = -1, S._simGen = (S._simGen || 0) + 1, S.simCourses.length = 0, S.simCourses.push(...S.originalCourses.map((course) => ({
@@ -4386,6 +4413,8 @@
       credit: course.credit,
       weightBonus: course.weightBonus,
       subject: course.subject || null,
+      weightProfile: course.weightProfile || null,
+      passFail: course.passFail === !0,
       // ⚠ originalGrades 必须是**同一份对象**（不能拷贝）：校准改它、成绩格的 Δ 读它，拷贝就会出现伪 Δ
       originalGrades: course.originalGrades,
       showStar: __spreadValues({}, course.showStar),
@@ -4410,6 +4439,8 @@
       credit: course.credit,
       weightBonus: course.weightBonus,
       subject: course.subject || null,
+      weightProfile: course.weightProfile || null,
+      passFail: course.passFail === !0,
       originalGrades: course.originalGrades,
       showStar: { s1: !1, s2: !1 },
       overrideP: { s1: null, s2: null },
@@ -4472,6 +4503,8 @@
       courseId: course.courseId,
       credit: course.credit,
       weightBonus: course.weightBonus,
+      weightProfile: course.weightProfile || null,
+      passFail: course.passFail === !0,
       originalGrades: __spreadValues({}, course.originalGrades),
       simGrades: { s1f: course.originalGrades.s1f, s2f: course.originalGrades.s2f }
     }));
@@ -4610,7 +4643,7 @@
                 typeName: t4.typeName,
                 endDate: t4.endDate,
                 termRaw: t4.termRaw
-              })), newP = calculateTermAverageByCategory(mapped, course.subject || course.name, term), apiP = orig.originalGrades[pKey];
+              })), newP = calculateTermAverageByCategory(mapped, courseWeightSubject(course), term), apiP = orig.originalGrades[pKey];
               newP !== null && apiP !== null && !differsFromSchool(newP, apiP) ? (course.showStar[starKey] = !1, orig.showStar[starKey] = !1, orig.originalGrades[pKey] = newP, starCleared++, log(`[\u81EA\u52A8\u6821\u51C6] ${course.name} ${term} \u6743\u91CD\u5F02\u5E38\u89E3\u9664: \u8BA1\u7B97\u503C=${newP.toFixed(2)} \u7CFB\u7EDF\u503C=${apiP}`)) : (starKept++, log(`[\u81EA\u52A8\u6821\u51C6] ${course.name} ${term} \u6743\u91CD\u5F02\u5E38\u4FDD\u7559: \u8BA1\u7B97\u503C=${newP === null ? "null" : newP.toFixed(2)} \u7CFB\u7EDF\u503C=${apiP}`));
             }
           }
@@ -4650,7 +4683,7 @@
       subjectOptions += `<option value="${i}"${sel}>${escapeHtml(label)}</option>`;
     }
     function _vtWeights(course) {
-      return getCourseWeights(course && (course.subject || course.name) || "");
+      return getCourseWeights(courseWeightSubject(course));
     }
     function _vtTypeOptionHtml(course) {
       let w = _vtWeights(course), html = "";
@@ -4661,7 +4694,7 @@
       return html;
     }
     function _vtWeightsNote(course) {
-      let w = _vtWeights(course), src = course ? course.subject || course.name : "", parts = [];
+      let w = _vtWeights(course), src = courseWeightSubject(course), parts = [];
       for (let i = 0; i < TYPE_NAMES.length; i++)
         parts.push(TYPE_NAMES[i] + " " + Math.round((typeof w[i] == "number" ? w[i] : 0) * 100) + "%");
       return t("\u6743\u91CD\u6765\u6E90\uFF1A", "Weights from ") + (src || t("\u9ED8\u8BA4\u89C4\u5219", "default rule")) + "\uFF08" + parts.join(" / ") + "\uFF09";
@@ -4822,6 +4855,7 @@
         annualGPA: apiAnnualGPA,
         cumulativeGPA: apiCumulativeGPA,
         dataTs: Date.now(),
+        schema: CACHE_SCHEMA,
         src: "book"
       }), markDirty(), S._navGeneration !== navGen) return;
       refreshAllViews(), S.expectedRequestCount = 0, log(`[\u52A0\u8F7D] \u5B8C\u6210\uFF0C\u5171 ${S.originalCourses.length} \u95E8\u8BFE\u7A0B`), isCurr && safeAsync("\u6743\u91CD\u5F02\u5E38\u81EA\u52A8\u6821\u51C6", autoCalibrateStarredCourses);
@@ -4921,6 +4955,7 @@
           cumulativeGPA: apiCumulativeGPA,
           // dataTs 必须原样带过去：保鲜期按它算，抹掉就成了"每次都过期"
           dataTs: existingCache.dataTs || Date.now(),
+          schema: CACHE_SCHEMA,
           simCourses: existingCache.simCourses || null,
           virtualTaskIdCounter: existingCache.virtualTaskIdCounter || null,
           // 年度报告版：/points 的往期页面会据此重建一份成绩册版
@@ -5310,7 +5345,13 @@
       ) + "</p><p>" + t(
         "\u5206\u6570\u5148\u6362\u6210\u7B49\u7EA7\uFF0C\u518D\u6362\u7B97\u6210\u7EE9\u70B9\u3002AP\u3001ECP \u8BFE\u7A0B\u5728 W \u4E0A\u518D\u52A0\u4E00\u6863\u3002",
         "Scores map to letters, then to grade points. AP and ECP courses add a step to W."
-      ) + "</p>" + _gpaTableHtml() + '<p class="iw-note">' + t(
+      ) + "</p>" + _gpaTableHtml() + _callout(
+        t("\u901A\u8FC7\u5236\u8BFE\u7A0B", "Pass/fail courses"),
+        t(
+          "\u4F53\u80B2\u8FD9\u7C7B\u901A\u8FC7\u5236\u8BFE\u7A0B\u4E0D\u6309 A-F \u5206\u6863\uFF1A\u9875\u9762\u663E\u793A\u7684\u5206\u6570\u8FBE\u5230 60.00 \u8BB0\u4E3A P\uFF08\u6EE1\u7EE9\u70B9\uFF09\uFF0C\u4F4E\u4E8E 60.00 \u8BB0\u4E3A F\uFF080 \u7EE9\u70B9\uFF09\u3002\u8FD9\u91CC\u7684 P/F \u662F\u8BFE\u7A0B\u7B49\u7EA7\uFF0C\u4E0E\u5E73\u65F6 P / \u671F\u672B F \u4E24\u4E2A\u5B57\u6BB5\u4E0D\u662F\u4E00\u56DE\u4E8B\u3002",
+          "Pass/fail courses such as Physical Education do not use A-F letters. A displayed score of 60.00 or higher is P (full grade points); below 60.00 is F (zero grade points). These P/F letters are not the coursework P / final F fields."
+        )
+      ) + '<p class="iw-note">' + t(
         "\u5B66\u5E74 GPA \u662F\u4E24\u4E2A\u5B66\u671F\u603B\u8BC4\u6309\u5B66\u5206\u52A0\u6743\uFF1B\u5217 GPA \u770B\u4E00\u5217\uFF1B\u7D2F\u8BA1 GPA \u4ECE G9 \u8D77\u7B97\uFF0C\u6BCF\u95E8\u8BFE\u53D6\u4E00\u4E2A\u5B66\u5E74\u503C\uFF0CEOY \u4F18\u5148\u3002",
         "Annual GPA weights the two semesters by credit; column GPA looks at one column; cumulative GPA starts from G9, one annual value per course, EOY first."
       ) + "</p>"
@@ -5465,7 +5506,7 @@
     return t(CAT_NOTE_ZH2[i], CAT_NOTE_EN2[i]);
   }
   function _ruleText2(course) {
-    let rule = getSubjectWeightRule(_courseSubject(course) || _courseName(course));
+    let rule = getSubjectWeightRule(courseWeightSubject(course));
     return rule ? {
       hit: !0,
       tag: t("\u547D\u4E2D\u89C4\u5219\uFF1A", "Matched rule: ") + rule.keywords.map(function(k) {
@@ -5520,7 +5561,7 @@
     return '<div class="ints-weight-filter"><label for="ints-weight-course">' + t("\u8BFE\u7A0B", "Course") + '</label><select id="ints-weight-course" class="ant-input ints-weight-select">' + _optionsHtml() + "</select></div>";
   }
   function _contentHtml(course) {
-    let subject = _courseSubject(course) || _courseName(course), weights = getCourseWeights(subject), pct = _pctLabels2(weights), rule = _ruleText2(course);
+    let subject = courseWeightSubject(course), weights = getCourseWeights(subject), pct = _pctLabels2(weights), rule = _ruleText2(course);
     return '<div class="ints-weight-source" data-ints-weight-source="' + (rule.hit ? "rule" : "default") + '"><span class="ints-weight-source-tag' + (rule.hit ? "" : " is-default") + '">' + escapeHtml(rule.tag) + '</span><span class="iw-note">' + escapeHtml(rule.text) + '</span></div><div class="ints-weight-card">' + _barsHtml(course) + '</div><div class="ints-weight-charts"><div class="ints-weight-donut-card"><div class="ints-weight-card-title">' + t("\u6743\u91CD\u6247\u5F62\u56FE", "Weight donut") + "</div>" + _donutHtml(weights, pct) + '</div><div class="ints-weight-table-card">' + _tableHtml(weights, pct, course) + "</div></div>";
   }
   function _footerHtml() {
@@ -5773,12 +5814,12 @@
   function _scoreNum(v) {
     return typeof v == "number" && !isNaN(v) ? v.toFixed(2) : "\u2014";
   }
-  function _levelSuffix(shownScore, siteText) {
+  function _levelSuffix(shownScore, siteText, passFail) {
     let s = String(siteText == null ? "" : siteText).trim(), i = s.lastIndexOf("/");
     if (i <= 0) return "";
     let before = Number(s.slice(0, i).trim());
     if (!s.slice(i + 1).trim() || isNaN(before)) return "";
-    let letter = scoreToLetter(shownScore);
+    let letter = scoreToLetter(shownScore, passFail);
     return letter ? "/" + letter : "";
   }
   function _delta2(v) {
@@ -5790,9 +5831,9 @@
     let raw = s.slice(0, i).trim(), before = Number(raw), after = s.slice(i + 1).trim();
     return { score: isNaN(before) ? null : before, level: after || "", raw };
   }
-  function _pairLinesHtml(oldScoreText, oldLevelText, shown, delta, showDelta, deltaAttr) {
+  function _pairLinesHtml(oldScoreText, oldLevelText, shown, delta, showDelta, deltaAttr, passFail) {
     let oldScore = oldScoreText == null || oldScoreText === "" ? "\u2014" : String(oldScoreText), oldLevel = oldLevelText == null || oldLevelText === "" ? "\u2014" : String(oldLevelText), color = showDelta ? delta > 0 ? COLOR_UP : COLOR_DOWN : "", vStyle = color ? "color:" + color + ";" : "", dText = showDelta ? "<span " + deltaAttr + '="1" style="font-size:10px;color:' + color + ';"> (' + _delta2(delta) + ")</span>" : "";
-    return '<div data-ints-line="score" style="white-space:nowrap;line-height:1.35;font-size:14px;"><span>' + escapeHtml(oldScore) + "</span>" + iconArrowRight() + '<span style="' + vStyle + '">' + escapeHtml(_scoreNum(shown)) + '</span></div><div data-ints-line="level" style="white-space:nowrap;line-height:1.3;font-size:11px;"><span>' + escapeHtml(oldLevel) + "</span>" + iconArrowRight() + '<span style="' + vStyle + '">' + escapeHtml(scoreToLetter(shown) || "\u2014") + "</span>" + dText + "</div>";
+    return '<div data-ints-line="score" style="white-space:nowrap;line-height:1.35;font-size:14px;"><span>' + escapeHtml(oldScore) + "</span>" + iconArrowRight() + '<span style="' + vStyle + '">' + escapeHtml(_scoreNum(shown)) + '</span></div><div data-ints-line="level" style="white-space:nowrap;line-height:1.3;font-size:11px;"><span>' + escapeHtml(oldLevel) + "</span>" + iconArrowRight() + '<span style="' + vStyle + '">' + escapeHtml(scoreToLetter(shown, passFail) || "\u2014") + "</span>" + dText + "</div>";
   }
   function _renderRow(tr, courseIdx) {
     let course = S.simCourses[courseIdx];
@@ -5820,7 +5861,7 @@
     let scoreField = _schoolScoreField(), fieldScore = (g, f) => {
       let v = g ? g[f] : null;
       return typeof v == "number" && !isNaN(v) ? v : null;
-    }, simScore = scoreField ? fieldScore(course.simGrades, scoreField) : _courseAnnual(course, "sim"), origScore = scoreField ? fieldScore(course.originalGrades, scoreField) : _courseAnnual(course, "orig"), delta = simScore !== null && origScore !== null ? simScore - origScore : null, showDelta = delta !== null && Math.abs(delta) >= SCORE_DELTA_EPS, simmed = valueIsSimulated(simScore, origScore), starred = !!(course.showStar && (course.showStar.s1 || course.showStar.s2)), gpaOrig = getGPAForScore(origScore, course.weightBonus), gpaSim = showDelta ? getGPAForScore(simScore, course.weightBonus) : null, inner = _cellInner(scoreTd), foreign = inner.innerHTML.indexOf("UW:") >= 0 && !inner.querySelector("[data-ints-sim]"), showGpa = !!gpaOrig && !foreign, box = scoreTd.querySelector("[data-ints-sim]"), shown = simScore !== null ? simScore : origScore, wrap0 = inner.querySelector("[" + SCORE_WRAP_ATTR + "]");
+    }, simScore = scoreField ? fieldScore(course.simGrades, scoreField) : _courseAnnual(course, "sim"), origScore = scoreField ? fieldScore(course.originalGrades, scoreField) : _courseAnnual(course, "orig"), delta = simScore !== null && origScore !== null ? simScore - origScore : null, showDelta = delta !== null && Math.abs(delta) >= SCORE_DELTA_EPS, simmed = valueIsSimulated(simScore, origScore), starred = !!(course.showStar && (course.showStar.s1 || course.showStar.s2)), gpaOrig = getGPAForScore(origScore, course.weightBonus, course.passFail), gpaSim = showDelta ? getGPAForScore(simScore, course.weightBonus, course.passFail) : null, inner = _cellInner(scoreTd), foreign = inner.innerHTML.indexOf("UW:") >= 0 && !inner.querySelector("[data-ints-sim]"), showGpa = !!gpaOrig && !foreign, box = scoreTd.querySelector("[data-ints-sim]"), shown = simScore !== null ? simScore : origScore, wrap0 = inner.querySelector("[" + SCORE_WRAP_ATTR + "]");
     if (shown !== null) {
       let wrap = wrap0;
       if (!wrap) {
@@ -5831,7 +5872,7 @@
       wrap && (wrap.style.display = "none");
       let simEl = inner.querySelector("[" + SCORE_SIM_ATTR + "]");
       simEl || (simEl = document.createElement("div"), simEl.setAttribute(SCORE_SIM_ATTR, "1"), wrap ? wrap.insertAdjacentElement("afterend", simEl) : inner.insertBefore(simEl, inner.firstChild)), simEl.style.color = "";
-      let parts = _siteScoreParts(siteText), html2 = simmed ? _pairLinesHtml(parts.raw, parts.level, shown, delta, showDelta, SCORE_DELTA_ATTR) : escapeHtml(_scoreNum(shown) + _levelSuffix(shown, siteText));
+      let parts = _siteScoreParts(siteText), oldLevelForMode = course.passFail && scoreToLetter(origScore, !0) || parts.level, html2 = simmed ? _pairLinesHtml(parts.raw, oldLevelForMode, shown, delta, showDelta, SCORE_DELTA_ATTR, course.passFail) : escapeHtml(_scoreNum(shown) + _levelSuffix(shown, siteText, course.passFail));
       simEl.innerHTML !== html2 && (simEl.innerHTML = html2), simmed ? simEl.title = t("\u6A21\u62DF\u503C", "Simulated") + " \xB7 " + t("\u539F\u59CB ", "was ") + siteText + (showDelta ? " \xB7 " + t("\u0394 ", "delta ") + _delta2(delta) : "") : simEl.removeAttribute("title");
     } else (wrap0 || inner.querySelector("[" + SCORE_SIM_ATTR + "]")) && _restoreScoreCell(scoreTd);
     if (safe("\u5185\u8054\u5C55\u5F00\u5217 GPA", () => _decorateColumnCells(tr, courseIdx)), !showGpa && !starred) {
@@ -5913,7 +5954,7 @@
       box && box.remove();
       return;
     }
-    let g = getGPAForScore(shown, course.weightBonus);
+    let g = getGPAForScore(shown, course.weightBonus, course.passFail);
     if (!g) {
       box && box.remove();
       return;
@@ -5939,13 +5980,13 @@
     }
     let simmed = valueIsSimulated(sim, orig) && shown !== null, gpaFrom = !simmed && !isSynth && (_a = _cellScoreNum(cell)) != null ? _a : shown;
     if (simmed) {
-      let wrap = _hideFieldSiteText(inner, f), siteText = wrap ? String(wrap.textContent || "").replace(/\s+/g, " ").trim() : "", parts = _siteScoreParts(siteText), oldScore = isSynth ? hasVal(orig) ? _scoreNum(orig) : "" : parts.raw || (hasVal(orig) ? _scoreNum(orig) : ""), oldLevel = isSynth ? hasVal(orig) && scoreToLetter(orig) || "" : parts.level || hasVal(orig) && scoreToLetter(orig) || "", delta = hasVal(sim) && hasVal(orig) ? sim - orig : null, showDelta = delta !== null && Math.abs(delta) >= SCORE_DELTA_EPS, block = inner.querySelector("[" + FIELD_BLOCK_ATTR + "]");
+      let wrap = _hideFieldSiteText(inner, f), siteText = wrap ? String(wrap.textContent || "").replace(/\s+/g, " ").trim() : "", parts = _siteScoreParts(siteText), oldScore = isSynth ? hasVal(orig) ? _scoreNum(orig) : "" : parts.raw || (hasVal(orig) ? _scoreNum(orig) : ""), modeLetter = (v) => hasVal(v) && scoreToLetter(v, course.passFail) || "", oldLevel = isSynth ? modeLetter(orig) : course.passFail ? modeLetter(orig) || parts.level : parts.level || modeLetter(orig), delta = hasVal(sim) && hasVal(orig) ? sim - orig : null, showDelta = delta !== null && Math.abs(delta) >= SCORE_DELTA_EPS, block = inner.querySelector("[" + FIELD_BLOCK_ATTR + "]");
       if (!block) {
         block = document.createElement("div"), block.setAttribute(FIELD_BLOCK_ATTR, f);
         let old = inner.querySelector("[data-ints-sim]");
         old ? inner.insertBefore(block, old) : inner.appendChild(block);
       }
-      let html = _pairLinesHtml(oldScore, oldLevel, shown, delta, showDelta, COL_DELTA_ATTR);
+      let html = _pairLinesHtml(oldScore, oldLevel, shown, delta, showDelta, COL_DELTA_ATTR, course.passFail);
       block.innerHTML !== html && (block.innerHTML = html);
     } else
       _restoreFieldCell(cell);
@@ -6005,7 +6046,7 @@
         let old = inner.querySelector("[data-ints-sim]");
         old ? inner.insertBefore(block, old) : inner.appendChild(block);
       }
-      let html = _pairLinesHtml(parts.raw, parts.level, simAnnual, delta, showDelta, COL_DELTA_ATTR);
+      let oldLevel = course.passFail && scoreToLetter(origAnnual, !0) || parts.level, html = _pairLinesHtml(parts.raw, oldLevel, simAnnual, delta, showDelta, COL_DELTA_ATTR, course.passFail);
       block.innerHTML !== html && (block.innerHTML = html);
     } else
       _restoreFieldCell(td);
@@ -6084,6 +6125,7 @@
     let courses = (S.simCourses || []).map((c, i) => ({
       credit: c.credit,
       weightBonus: c.weightBonus,
+      passFail: c.passFail === !0,
       score: vals.has(i) ? vals.get(i) : null
     }));
     return computeColumnGPASummary(courses, (c) => c.score);
@@ -6262,6 +6304,39 @@
       tasks[i] && tasks[i].isVirtual && out.push({ task: tasks[i], i });
     return out;
   }
+  function _taskColumnCellsOf(tr) {
+    return Array.prototype.filter.call(tr.children, (td) => !td || !td.classList || !td.classList.contains("ant-table-row-cell-break-word") ? !1 : (td.getAttribute("style") || "").indexOf("padding: 0px") >= 0);
+  }
+  function _domTaskColumnMax() {
+    let max = 0;
+    return _rows().forEach((tr) => {
+      max = Math.max(max, _taskColumnCellsOf(tr).length);
+    }), max;
+  }
+  function _syncVirtualTaskColumns(vm, baseOnly) {
+    if (!vm || !Array.isArray(vm.data) || !vm.data.length)
+      return _vtaskColumnsPending = !1, !1;
+    let base = 0;
+    vm.data.forEach((row) => {
+      let n = row && Array.isArray(row.taskScores) ? row.taskScores.length : 0;
+      n > base && (base = n);
+    });
+    let override = _vtaskColumnOverride && _vtaskColumnOverride.vm === vm ? _vtaskColumnOverride : null;
+    _vtaskColumnOverride && !override && (_vtaskColumnOverride = null), base || (base = override ? override.base : _domTaskColumnMax());
+    let target = base;
+    !baseOnly && S.isCurrentYear && vm.data.forEach((row) => {
+      let ci = _rowIndexOf(row);
+      if (ci < 0 || !S.simCourses[ci]) return;
+      let vts = _vtaskList(S.simCourses[ci]).length;
+      if (!vts) return;
+      let siteCount = row && Array.isArray(row.taskScores) ? row.taskScores.length : 0;
+      target = Math.max(target, siteCount + vts);
+    });
+    let current = typeof vm.maxTaskNum == "number" && isFinite(vm.maxTaskNum) ? vm.maxTaskNum : 0, domCount = _domTaskColumnMax(), changed = !1, grew = !1, shrank = !1;
+    target > current && target > domCount ? (vm.maxTaskNum = target, typeof vm.$forceUpdate == "function" && vm.$forceUpdate(), changed = !0, grew = !0, _vtaskColumnOverride = { vm, base }) : override && target < current && (vm.maxTaskNum = target, typeof vm.$forceUpdate == "function" && vm.$forceUpdate(), changed = !0, shrank = !0, _vtaskColumnOverride = null), override && target === current && target === base && (_vtaskColumnOverride = null);
+    let pending = domCount < target;
+    return _vtaskColumnsPending = pending, changed && _afterSiteRender(vm), pending || grew || shrank;
+  }
   function _emptyTaskCells(tr) {
     return Array.prototype.filter.call(tr.children, (td) => !(!td || !td.classList || !td.classList.contains("ant-table-row-cell-break-word") || (td.getAttribute("style") || "").indexOf("padding: 0px") < 0 || td.querySelector(".task-title") || (td.textContent || "").trim()));
   }
@@ -6298,7 +6373,7 @@
     return scoreEl && scoreEl.textContent !== text && (scoreEl.textContent = text), td.style.cursor = "pointer", box;
   }
   function _renderVirtualCells(tr, courseIdx, course) {
-    if (!tr || !course) return;
+    if (!tr || !course || _vtaskColumnsPending) return;
     let vts = _vtaskList(course);
     if (Array.prototype.forEach.call(tr.children, (td) => {
       let id = td.getAttribute ? td.getAttribute(VTASK_ATTR) : null;
@@ -6588,8 +6663,8 @@
     if (!c) return { score: null, level: null };
     let v = (S.simCourses && S.simCourses[ci] && S.simCourses[ci].simGrades || c.originalGrades || {})[field];
     if (typeof v != "number" || isNaN(v)) return { score: null, level: null };
-    let score = v.toFixed(_dec());
-    return { score, level: scoreToLetter(Number(score)) };
+    let score = v.toFixed(_dec()), sim = S.simCourses && S.simCourses[ci];
+    return { score, level: scoreToLetter(Number(score), !!(sim && sim.passFail)) };
   }
   function _applyColumns(vm) {
     let isCurrYearNow = !!S.isCurrentYear, keepAll = (_savedHeaders && _savedHeaders.length ? _savedHeaders : vm && vm.dynamicHeaders || []).filter((h) => h && h.customColumnId !== void 0 && String(h.customColumnId).indexOf(SYNTH_PREFIX) !== 0);
@@ -7081,6 +7156,10 @@
       synthCols: headers.filter((h) => h && String(h.customColumnId === void 0 ? "" : h.customColumnId).indexOf(SYNTH_PREFIX) === 0).length,
       schoolCol: _schoolColumnId(),
       scoreIdx: _scoreTdIndex(),
+      // 站点任务列数（含虚拟任务需要时由站点多渲的列）与过渡态，供现场自检核对。
+      taskCols: _vm && typeof _vm.maxTaskNum == "number" ? _vm.maxTaskNum : null,
+      taskColsDom: _domTaskColumnMax(),
+      taskColsPending: _vtaskColumnsPending,
       // 成绩格跟的是哪个字段（null = 列名认不出、按学年分显示）
       scoreField: _schoolScoreField(),
       colTrace: _colTrace,
@@ -7093,7 +7172,7 @@
     if (!_isPointsPage() || !_inlineEnabled() || !S.simCourses || !S.simCourses.length) return;
     _renderGpa(), _renderToolbar(), safe("\u4EFB\u52A1\u63D0\u793A\u5B89\u88C5", () => installTaskTip({ resolve: _taskTipResolve })), safe("\u5E2E\u52A9\u94FE\u63A5\u5B89\u88C5", () => installCalcHelpLinks()), _synthThCache = null, _recordColScores = /* @__PURE__ */ new Map(), _structDirty = !1;
     let vm = _findGradeVm();
-    vm && (_captureSiteColumns(vm), _colsExpanded && (_captureOriginalIfNeeded(vm), _applyColumns(vm)));
+    vm && (_captureSiteColumns(vm), _colsExpanded && (_captureOriginalIfNeeded(vm), _applyColumns(vm)), safe("\u865A\u62DF\u4EFB\u52A1\u4EFB\u52A1\u5217", () => _syncVirtualTaskColumns(vm)));
     let rows = _rows(), used = /* @__PURE__ */ new Set(), matched = 0, unmatched = 0;
     rows.forEach((tr) => {
       let info = _rowInfo(tr), idx = _matchCourseIndex(info, used);
@@ -7288,6 +7367,8 @@
         if (courseIdx === -1) decoratePointsRows();
         else if (S.simCourses[courseIdx]) {
           _syncSiteColumns();
+          let vm = _findGradeVm();
+          vm && safe("\u865A\u62DF\u4EFB\u52A1\u4EFB\u52A1\u5217", () => _syncVirtualTaskColumns(vm));
           let tr = _rowForCourse(courseIdx);
           tr && _renderRow(tr, courseIdx), _renderGpa();
         }
@@ -7361,7 +7442,7 @@
       vt && vt.remove(), S.activeSubModal = !1;
       let diag = document.getElementById("ints-diag-modal");
       diag && diag.remove();
-    }), _started = !1, _vm = null, _structDirty = !1, _siteHeaderIds = [], _siteColSig = "", log("[\u5185\u8054] /points \u5185\u8054\u5DF2\u505C\u6B62\u5E76\u6E05\u7406\u6CE8\u5165");
+    }), _vm && safe("\u865A\u62DF\u4EFB\u52A1\u4EFB\u52A1\u5217\u8FD8\u539F", () => _syncVirtualTaskColumns(_vm, !0)), _started = !1, _vm = null, _structDirty = !1, _vtaskColumnsPending = !1, _vtaskColumnOverride = null, _siteHeaderIds = [], _siteColSig = "", log("[\u5185\u8054] /points \u5185\u8054\u5DF2\u505C\u6B62\u5E76\u6E05\u7406\u6CE8\u5165");
   }
   function syncPointsInline() {
     if (!_inlineEnabled()) {
@@ -7370,7 +7451,7 @@
     }
     _isPointsPage() ? _start2() : stopPointsInline();
   }
-  var INLINE_ATTR, ROW_ATTR, GPA_ID, DECORATE_DEBOUNCE_MS, _siteHeaderIds, SIM_FIELDS, _siteColSig, _colTrace, _ownHeadersSig, OPEN_EDITOR_ATTR, SCORE_SIM_ATTR, SCORE_WRAP_ATTR, SCORE_DELTA_ATTR, SCORE_DELTA_EPS, FIELD_CELL_SEARCH, SIM_BLUE, COL_DELTA_ATTR, FIELD_WRAP_ATTR, FIELD_BLOCK_ATTR, _synthThCache, _recordColScores, COLGPA_ATTR, TASK_SCORE_ATTR, TASK_INPUT_ATTR, VTASK_ATTR, IMPORTANCE_ATTR, IMPORTANCE_COLOR_VAR, IMPORTANCE_BTN_ID, COLOR_UP, COLOR_DOWN, _taskEditing, VTASK_FALLBACK, IE_KIND, IE_F_IDS, ALL_FIELDS, FIELD_LABEL, FIELD_BY_LABEL, FIELD_ORDER, SYNTH_PREFIX, TOGGLE_ID, TERM_ID, TARGET_TOGGLE_ID, HELP_BTN_ID, _targetStripOpen, COLOR_IDLE, COLOR_ACTIVE, GPA_DELTA_EPS, _vm, _savedHeaders, _colsExpanded, _colsSig, _savedColSig, MENU_CALC_ID, MENU_SHOW_ID, MENU_CALC_TRIGGER_ID, MENU_SHOW_TRIGGER_ID, MENU_PANEL_ATTR, VTASK_BTN_ID, MENU_Z, _openMenu, _menuOutside, _menuEsc, ANTD_FIRE_PATH, CALC_CARD_ID, OVERVIEW_TOGGLE_ID, OVERVIEW_VIEW_ID, CALC_TOGGLE_ID, RESET_ID, CLEAR_CACHE_ID, _calcOpen, _overviewSig, _overviewOutside, ANTD_BAR_CHART_PATH, _overviewOpen, _overviewLoaded, _overviewFailed, OVERVIEW_COUNT_ID, _stats, _loading, DRIFT_CHECK_MS, DRIFT_MAX_REFRESH, _driftCheckedAt, _driftRefreshing, _driftRefreshes, _started, _observer2, _timer, _bootTimer, _popHandler, _lastPageYearText, _bootGateStats, BOOT_GATE_POLL_MS, BOOT_GATE_MAX_MS, BOOT_IDLE_FALLBACK_MS, BOOT_IDLE_TIMEOUT_MS, _structDirty, init_inline_points = __esm({
+  var INLINE_ATTR, ROW_ATTR, GPA_ID, DECORATE_DEBOUNCE_MS, _siteHeaderIds, SIM_FIELDS, _siteColSig, _colTrace, _ownHeadersSig, OPEN_EDITOR_ATTR, SCORE_SIM_ATTR, SCORE_WRAP_ATTR, SCORE_DELTA_ATTR, SCORE_DELTA_EPS, FIELD_CELL_SEARCH, SIM_BLUE, COL_DELTA_ATTR, FIELD_WRAP_ATTR, FIELD_BLOCK_ATTR, _synthThCache, _recordColScores, COLGPA_ATTR, TASK_SCORE_ATTR, TASK_INPUT_ATTR, VTASK_ATTR, IMPORTANCE_ATTR, IMPORTANCE_COLOR_VAR, IMPORTANCE_BTN_ID, COLOR_UP, COLOR_DOWN, _taskEditing, _vtaskColumnsPending, _vtaskColumnOverride, VTASK_FALLBACK, IE_KIND, IE_F_IDS, ALL_FIELDS, FIELD_LABEL, FIELD_BY_LABEL, FIELD_ORDER, SYNTH_PREFIX, TOGGLE_ID, TERM_ID, TARGET_TOGGLE_ID, HELP_BTN_ID, _targetStripOpen, COLOR_IDLE, COLOR_ACTIVE, GPA_DELTA_EPS, _vm, _savedHeaders, _colsExpanded, _colsSig, _savedColSig, MENU_CALC_ID, MENU_SHOW_ID, MENU_CALC_TRIGGER_ID, MENU_SHOW_TRIGGER_ID, MENU_PANEL_ATTR, VTASK_BTN_ID, MENU_Z, _openMenu, _menuOutside, _menuEsc, ANTD_FIRE_PATH, CALC_CARD_ID, OVERVIEW_TOGGLE_ID, OVERVIEW_VIEW_ID, CALC_TOGGLE_ID, RESET_ID, CLEAR_CACHE_ID, _calcOpen, _overviewSig, _overviewOutside, ANTD_BAR_CHART_PATH, _overviewOpen, _overviewLoaded, _overviewFailed, OVERVIEW_COUNT_ID, _stats, _loading, DRIFT_CHECK_MS, DRIFT_MAX_REFRESH, _driftCheckedAt, _driftRefreshing, _driftRefreshes, _started, _observer2, _timer, _bootTimer, _popHandler, _lastPageYearText, _bootGateStats, BOOT_GATE_POLL_MS, BOOT_GATE_MAX_MS, BOOT_IDLE_FALLBACK_MS, BOOT_IDLE_TIMEOUT_MS, _structDirty, init_inline_points = __esm({
     "v8.30/inline-points.js"() {
       init_state();
       init_utils();
@@ -7395,6 +7476,7 @@
       COLGPA_ATTR = "data-ints-cgpa";
       TASK_SCORE_ATTR = "data-ints-taskscore", TASK_INPUT_ATTR = "data-ints-taskinput", VTASK_ATTR = "data-ints-vtask-id", IMPORTANCE_ATTR = "data-ints-importance", IMPORTANCE_COLOR_VAR = "--ints-importance-color", IMPORTANCE_BTN_ID = "ints-inline-importance-btn", COLOR_UP = "#52c41a", COLOR_DOWN = "#d4380d";
       _taskEditing = null;
+      _vtaskColumnsPending = !1, _vtaskColumnOverride = null;
       VTASK_FALLBACK = {
         box: "width: 120px; display: flex; flex-direction: column;",
         title: "",
@@ -7845,6 +7927,8 @@
         getBuildChannel,
         getCourseWeights,
         differsFromSchool,
+        scoring: { getGPAForScore, scoreToLetter },
+        grading: { usesPassFailGrading },
         importance: { compute: computeTaskImportance, color: importanceColor, progress: getTermProgress, domain: IMPORTANCE_DOMAIN, ramp: IMPORTANCE_RAMP },
         clearServerCache,
         decoratePointsRows,
